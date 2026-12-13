@@ -118,3 +118,103 @@ test('CURRENT BEHAVIOUR: fiscal year changes on April 1 in both formats', () => 
   assert.equal(dates.getFiscalYear('2024-04-01'), 'FY24-25');
   assert.equal(dates.getFiscalYear(''), 'FY21-22');
 });
+
+test('Issue #3: decimal payments from zero reconcile with entries and credit balance', () => {
+  const db = {
+    customers: [{ id: 7, openingBalance: 0, totalBilled: 0, totalSettled: 0, balance: 0 }],
+    settlements: [],
+    nextSettlementId: 1
+  };
+  for (const [amount, expected] of [[0.10, 0.10], ['0.20', 0.30], ['0.10', 0.40], [0.20, 0.60]]) {
+    const result = ledger.recordSettlement(db, 7, amount);
+    assert.equal(result.ok, true);
+    assert.equal(result.settlement.amount, Number(amount));
+    assert.equal(db.customers[0].totalSettled, expected);
+    assert.equal(db.customers[0].balance, -expected);
+    const paisa = db.settlements.reduce((sum, entry) => sum + Math.round(entry.amount * 100), 0);
+    assert.equal(paisa / 100, expected);
+  }
+});
+
+test('Issue #3: reject fractional paisa without changing entries, totals or IDs', () => {
+  for (const amount of [0.001, '0.005', 1.234, '1e-3']) {
+    const db = account();
+    assert.equal(ledger.recordSettlement(db, 7, amount).ok, false, String(amount));
+    assert.deepEqual(db, account());
+  }
+});
+
+test('Issue #3: blank bounds leave the full chronological history intact', () => {
+  for (const filters of [{ from: '  ' }, { to: '\t' }, { from: ' ', to: ' ' }]) {
+    const result = orders.list(history(), filters);
+    assert.deepEqual(result.map(o => o.id), [1008, 1007, 1006, 1005, 1004, 1003, 1002, 1001]);
+  }
+});
+
+test('Issue #3: whitespace opposite a valid bound keeps that bound inclusive', () => {
+  const db = history();
+  assert.deepEqual(orders.list(db, { from: '04/03/2022', to: ' ' }).map(o => o.id), [1008, 1007]);
+  assert.deepEqual(orders.list(db, { from: ' ', to: '2022-01-05' }).map(o => o.id), [1002, 1001]);
+});
+
+test('Issue #3: one-sided ranges accept both date formats', () => {
+  const db = history();
+  for (const from of ['2022-02-18', '18/02/2022']) {
+    assert.deepEqual(orders.list(db, { from }).map(o => o.id), [1008, 1007, 1006]);
+  }
+  for (const to of ['2022-01-14', '14/01/2022']) {
+    assert.deepEqual(orders.list(db, { to }).map(o => o.id), [1003, 1002, 1001]);
+  }
+});
+
+test('Issue #3: inverted ranges return no orders', () => {
+  assert.deepEqual(orders.list(history(), { from: '2022-02-02', to: '30/01/2022' }), []);
+});
+
+test('Issue #3: unparseable nonblank bounds do not expose unfiltered history', () => {
+  for (const filters of [{ from: ' invalid ' }, { to: 'invalid' }]) {
+    assert.deepEqual(orders.list(history(), filters), []);
+  }
+});
+
+test('Issue #3: status, search and dates compose without changing fixtures or tie order', () => {
+  const db = { orders: [
+    { id: 6, date: '31/12/2021', customer: 'Meera' },
+    { id: 4, date: '01/01/2022', customer: 'Meera', status: 'pending' },
+    { id: 5, date: '01/01/2022', customer: 'Meera' },
+    { id: 2, date: '01/01/2022', customer: 'Meera' },
+    { id: 7, date: '01/01/2022', customer: 'Other' },
+    { id: 8, date: '02/01/2022', customer: 'Meera' }
+  ] };
+  const filters = { from: '31/12/2021', to: '2022-01-01', status: 'completed', search: ' MEE ' };
+  const before = structuredClone({ db, filters });
+  const result = orders.list(db, filters);
+  assert.deepEqual({ db, filters }, before);
+  assert.deepEqual(result.map(o => o.id), [5, 2, 6]);
+});
+
+test('Issue #3: reject a settlement if either addend would lose a paisa', () => {
+  for (const [previous, payment] of [[1e15, 0.01], [0.01, 1e15]]) {
+    const db = account();
+    db.customers[0].totalSettled = previous;
+    const before = structuredClone(db);
+    assert.equal(ledger.recordSettlement(db, 7, payment).ok, false);
+    assert.deepEqual(db, before);
+  }
+});
+
+test('Issue #3: preserve prior fractional paisa by refusing a lossy update', () => {
+  const db = account();
+  db.customers[0].totalSettled = 0.001;
+  const before = structuredClone(db);
+  assert.equal(ledger.recordSettlement(db, 7, 0.10).ok, false);
+  assert.deepEqual(db, before);
+});
+
+test('Issue #3: ordinary prior floating-point drift still permits payment', () => {
+  const db = account();
+  db.customers[0].totalSettled = 0.1 + 0.2;
+  assert.equal(ledger.recordSettlement(db, 7, 0.10).ok, true);
+  assert.equal(db.customers[0].totalSettled, 0.40);
+  assert.equal(db.customers[0].balance, 2431.61);
+});

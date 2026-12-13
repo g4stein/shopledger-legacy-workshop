@@ -1,13 +1,13 @@
 # Issue #3 verification
 
-From the PR branch root, use a full Git clone with Node.js 24, npm registry access and tar.
+From the PR branch root, use a full Git clone with Node.js 22+, npm registry access and tar.
 
 ```sh
 node scripts/verify-issue-3.cjs
 ```
 
-The [verifier](../scripts/verify-issue-3.cjs) exports the baseline and committed HEAD
-into separate temporary directories. It runs the same tests against both and starts
+The [verifier](../scripts/verify-issue-3.cjs) exports the original baseline, reviewed PR and committed
+HEAD into separate temporary directories. It runs the same 26 tests on all three and starts
 each app on a private loopback port. It installs dependencies once in the temporary
 parent and removes the copies, dependencies and npm cache on success or failure.
 Uncommitted edits are excluded.
@@ -22,33 +22,52 @@ Uncommitted edits are excluded.
 
 ## Recorded results
 
-Node.js v24.22.3 ran the following checks. The command requires the ten named
-baseline assertion failures. A runner error, skipped test, unexpected failure or
-incorrect HTTP result fails verification.
+The original 15 tests passed on `cf2fea3`. Before production edits, the first
+eight new tests raised that suite to 23 tests with four failures on the reviewed
+PR. They reproduced drift, acceptance of fractional paise and two blank-bound
+failures. A ninth exposed loss of a paisa at large magnitudes. During review,
+a further test caught a lossy update to an existing fractional total before the
+guard was tightened. A companion test protects accounts with ordinary binary drift.
 
-| `node --test` | Passed | Failed | Exit |
+| Same final suite on each revision | Passed | Failed | Test exit |
 | --- | ---: | ---: | ---: |
-| Before production edits | 5 | 10 | 1 |
-| After fixes and again after review | 15 | 0 | 0 |
+| Original `68c85a9` | 6 | 20 | 1 |
+| Reviewed `cf2fea3` | 20 | 6 | 1 |
+| Hardened candidate | 26 | 0 | 0 |
+
+The verifier requires the named assertion failures on each historical revision
+and zero skips, cancellations or unexpected failures. The complete command was
+tested in disposable Git clones on Node.js 22.24.0 and 24.22.3.
 
 ## Observed localhost responses
 
-Each Express instance used a fresh copy. Both started Meera Joshi at 1200 settled and 1232.01 due.
+Each Express instance used a fresh copy. All started Meera Joshi at 1200 settled and 1232.01 due.
 The table shows selected response fields in returned order.
 
-| Request | Before | After |
+| Request | Original | Reviewed and hardened |
 | --- | --- | --- |
 | GET `/api/orders` (200) | 1004, 1001, 1006, 1008, 1003, 1002, 1007, 1005 | 1008, 1007, 1006, 1005, 1004, 1003, 1002, 1001 |
 | GET `/api/orders?from=2022-01-01&to=2022-01-31` (200) | Same eight IDs in the same order | 1004, 1003, 1002 |
 | POST `/api/customers/1/settle` with `{"amount":"500"}` (201) | `totalSettled: "1200500", balance: -1198067.99` | `totalSettled: 1700, balance: 732.01` |
 
-Both settlement entries recorded numeric 500. A subsequent GET and the copied JSON file
-confirmed each result. The original `data/db.json` SHA-256 before and after was
-`5eb8a81a552ca87e4d0a1a5c78ae0312af93e45cb70f490470a761460c141b09`.
+All three responses recorded a numeric 500 entry. The follow-up GET and copied
+file agreed with each POST.
 
-The verifier also sent 11 invalid payments to the fixed app. All returned HTTP 400,
-and the entire copied database matched byte for byte after each request.
-As a negative control, changing only the expected balance to 732.02 in a temporary
-run produced `ERR_ASSERTION: POST totals` and exit 1. Both runs cleaned up their
-temporary directories. Browser interactions and historical balance repair are outside
-this check.
+| Audit check | Reviewed | Hardened |
+| --- | --- | --- |
+| GET `/api/orders?from=%20&to=%09` (200) | `[]` | All eight IDs, newest first |
+| Customer 3, initially zero, POST `"0.10"` then `"0.20"` to `/api/customers/3/settle` (201 each) | Settled `0.30000000000000004`, balance `-0.3` | Settled `0.3`, balance `-0.3` |
+| Invalid POSTs (400), file unchanged after each | 11 | 15 including four fractional-paisa inputs |
+
+The decimal checks compare each POST with GET and disk. The entries remain
+`0.2` and `0.1`, newest first. The UI uses a ₹0.01 step and two-decimal display.
+The ledger accepts positive whole-paisa amounts, including overpayments. It
+rejects fractional paise instead of rounding the entry. It rounds the running
+total and checks that both amounts can be recovered, allowing the existing
+`1e-9` tolerance on prior totals. It does not repair historical records.
+
+Blank bounds are absent. Nonblank bounds still use the existing date comparison.
+For example, `from=invalid` returned no orders. This change adds no calendar validation.
+
+The checkout SHA-256 of `data/db.json` before and after verification was
+`5eb8a81a552ca87e4d0a1a5c78ae0312af93e45cb70f490470a761460c141b09`.
