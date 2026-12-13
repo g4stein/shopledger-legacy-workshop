@@ -39,14 +39,21 @@ test('Issue #3: range includes both endpoints across the new year', () => {
   assert.deepEqual(result.map(o => o.id), [1002, 1001]);
 });
 
-test('Issue #3: equal dates retain input order within a single-day range', () => {
+test('Issue #3: same-day appends show the newest allocated ID first', () => {
+  const db = { nextOrderId: 1009, orders: [] };
+  for (let i = 0; i < 3; i++) orders.add(db, { date: '01/03/2022' });
+  assert.deepEqual(orders.list(db).map(o => o.id), [1011, 1010, 1009]);
+  assert.deepEqual(db.orders.map(o => o.id), [1009, 1010, 1011]);
+});
+
+test('Issue #3: shuffled same-day IDs sort descending within a single-day range', () => {
   const db = { orders: [
     { id: 2, date: '01/03/2022' },
     { id: 1, date: '01/03/2022' },
     { id: 3, date: '01/03/2022' }
   ] };
   const result = orders.list(db, { from: '2022-03-01', to: '2022-03-01' });
-  assert.deepEqual(result.map(o => o.id), [2, 1, 3]);
+  assert.deepEqual(result.map(o => o.id), [3, 2, 1]);
 });
 
 test('CURRENT BEHAVIOUR: both same-month range endpoints are inclusive', () => {
@@ -177,7 +184,7 @@ test('Issue #3: unparseable nonblank bounds do not expose unfiltered history', (
   }
 });
 
-test('Issue #3: status, search and dates compose without changing fixtures or tie order', () => {
+test('Issue #3: status, search and dates preserve fixtures and sort ties by descending ID', () => {
   const db = { orders: [
     { id: 6, date: '31/12/2021', customer: 'Meera' },
     { id: 4, date: '01/01/2022', customer: 'Meera', status: 'pending' },

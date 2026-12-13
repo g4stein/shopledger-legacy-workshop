@@ -7,7 +7,7 @@ node scripts/verify-issue-3.cjs
 ```
 
 The [verifier](../scripts/verify-issue-3.cjs) exports the original baseline, reviewed PR and committed
-HEAD into separate temporary directories. It runs the same 26 tests on all three and starts
+HEAD into separate temporary directories. It runs the same 27 tests on all three and starts
 each app on a private loopback port. It installs dependencies once in the temporary
 parent and removes the copies, dependencies and npm cache on success or failure.
 Uncommitted edits are excluded.
@@ -31,13 +31,18 @@ guard was tightened. A companion test protects accounts with ordinary binary dri
 
 | Same final suite on each revision | Passed | Failed | Test exit |
 | --- | ---: | ---: | ---: |
-| Original `68c85a9` | 6 | 20 | 1 |
-| Reviewed `cf2fea3` | 20 | 6 | 1 |
-| Hardened candidate | 26 | 0 | 0 |
+| Original `68c85a9` | 7 | 20 | 1 |
+| Reviewed `cf2fea3` | 19 | 8 | 1 |
+| Hardened candidate | 27 | 0 | 0 |
+
+On `51b970d`, the two new same-day tests failed before the comparator changed
+(25 passed, 2 failed). Isolated single-day GETs returned appended IDs
+`1009, 1010, 1011` and shuffled IDs `2, 1, 3`. With the fix they return
+`1011, 1010, 1009` and `3, 2, 1`. Only equal dates use descending allocated IDs.
+The original baseline passed the sequential case but failed the shuffled case.
 
 The verifier requires the named assertion failures on each historical revision
-and zero skips, cancellations or unexpected failures. The complete command was
-tested in disposable Git clones on Node.js 22.24.0 and 24.22.3.
+and zero skips, cancellations or unexpected failures. The 27-test run used Node.js 24.22.3.
 
 ## Observed localhost responses
 

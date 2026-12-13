@@ -23,8 +23,9 @@ function unpack(dir, revision) {
   assert.equal(hash(dir), seed, revision + ' seed SHA-256');
 }
 
-const testCount = 26;
-const reviewedFailures = [
+const testCount = 27;
+const sharedFailures = [
+  'shuffled same-day IDs sort descending within a single-day range',
   'decimal payments from zero reconcile with entries and credit balance',
   'reject fractional paisa without changing entries, totals or IDs',
   'blank bounds leave the full chronological history intact',
@@ -33,12 +34,16 @@ const reviewedFailures = [
   'preserve prior fractional paisa by refusing a lossy update'
 ];
 
+const reviewedFailures = [
+  ...sharedFailures,
+  'same-day appends show the newest allocated ID first'
+];
+
 const baselineFailures = [
-  ...reviewedFailures,
+  ...sharedFailures,
   'orders are newest first across months and years',
   'January range returns only January orders, newest first',
   'range includes both endpoints across the new year',
-  'equal dates retain input order within a single-day range',
   'numeric string payment updates both totals and entry as numbers',
   'repeated string and numeric payments accumulate',
   'reject non-numeric strings without changing the ledger',
@@ -48,7 +53,7 @@ const baselineFailures = [
   'one-sided ranges accept both date formats',
   'inverted ranges return no orders',
   'unparseable nonblank bounds do not expose unfiltered history',
-  'status, search and dates compose without changing fixtures or tie order'
+  'status, search and dates preserve fixtures and sort ties by descending ID'
 ];
 
 function checkTests(dir, expectedFailures) {
