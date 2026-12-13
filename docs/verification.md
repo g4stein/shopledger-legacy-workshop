@@ -1,10 +1,30 @@
 # Issue #3 verification
 
-[Upstream issue](https://github.com/SampurnR/shopledger-legacy-workshop/issues/3) · Node.js v24.22.3
+From the PR branch root, use a full Git clone with Node.js 24, npm registry access and tar.
 
-The seven original characterization tests passed. Three expectations pinned the bugs
-(day-first sorting, all eight January results and a concatenated payment total).
-After replacing them and adding coverage, the same 15 tests ran against both versions.
+```sh
+node scripts/verify-issue-3.cjs
+```
+
+The [verifier](../scripts/verify-issue-3.cjs) exports the baseline and committed HEAD
+into separate temporary directories. It runs the same tests against both and starts
+each app on a private loopback port. It installs dependencies once in the temporary
+parent and removes the copies, dependencies and npm cache on success or failure.
+Uncommitted edits are excluded.
+
+## Five-checkpoint evidence index
+
+1. **Repository inspection** — [Issue #3](https://github.com/SampurnR/shopledger-legacy-workshop/issues/3) and the [original source](https://github.com/g4stein/shopledger-legacy-workshop/tree/68c85a9e1cb97c470b4bfd9d1a3f99488cec8639).
+2. **Architecture** — [Diagram](architecture.svg) with order placement, storage and the two original failure points.
+3. **Characterization** — [Repository guidelines](../AGENTS.md) and [in-memory tests](../test/issue-3.test.js). Three of the seven original checks pinned defects and were replaced.
+4. **Regression and fix** — [Production diff and tests](https://github.com/g4stein/shopledger-legacy-workshop/commit/371fa1b716343a4a8b37740ec6da23fee27692d9) and [HTTP evidence](verification.md#observed-localhost-responses).
+5. **Submission** — [PR #1](https://github.com/g4stein/shopledger-legacy-workshop/pull/1) and the [reviewer script](../scripts/verify-issue-3.cjs).
+
+## Recorded results
+
+Node.js v24.22.3 ran the following checks. The command requires the ten named
+baseline assertion failures. A runner error, skipped test, unexpected failure or
+incorrect HTTP result fails verification.
 
 | `node --test` | Passed | Failed | Exit |
 | --- | ---: | ---: | ---: |
@@ -26,59 +46,9 @@ Both settlement entries recorded numeric 500. A subsequent GET and the copied JS
 confirmed each result. The original `data/db.json` SHA-256 before and after was
 `5eb8a81a552ca87e4d0a1a5c78ae0312af93e45cb70f490470a761460c141b09`.
 
-## Reproduce from the submission branch
-
-Run this Bash block at the repository root. It exports each revision into a new
-temporary directory, runs the submission tests against both, and sends HTTP requests
-only to the exported apps. The baseline test command is expected to exit 1.
-
-```bash
-(
-set -eo pipefail
-sha256sum data/db.json
-tmp=$(mktemp -d)
-for rev in 68c85a9e1cb97c470b4bfd9d1a3f99488cec8639 HEAD; do
-  mkdir "$tmp/$rev"
-  git archive "$rev" | tar -x -C "$tmp/$rev"
-  mkdir -p "$tmp/$rev/test"
-  cp test/issue-3.test.js "$tmp/$rev/test/"
-  (
-    cd "$tmp/$rev"
-    node --test || { code=$?; [[ $rev != HEAD && $code == 1 ]]; }
-    npm install --no-package-lock --ignore-scripts --no-audit --no-fund --cache "$tmp/cache"
-    node <<'NODE'
-const app = require('./server');
-const server = app.listen(0, '127.0.0.1', async () => {
-  const base = 'http://127.0.0.1:' + server.address().port;
-  async function call(path, options) {
-    const response = await fetch(base + '/api/' + path, options);
-    console.log(path, response.status);
-    return response.json();
-  }
-  function show(data) {
-    const {totalSettled, balance} = data.customers.find(c => c.id === 1);
-    console.log({totalSettled, balance});
-  }
-  try {
-    for (const path of ['orders', 'orders?from=2022-01-01&to=2022-01-31']) {
-      console.log((await call(path)).map(o => o.id));
-    }
-    show(await call('customers'));
-    const result = await call('customers/1/settle', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({amount: '500'})
-    });
-    show({customers: [result.customer]});
-    console.log(result.settlement.amount);
-    show(await call('customers'));
-    show(require('./data/db.json'));
-  } finally {
-    server.close();
-  }
-});
-NODE
-  )
-done
-sha256sum data/db.json
-)
-```
+The verifier also sent 11 invalid payments to the fixed app. All returned HTTP 400,
+and the entire copied database matched byte for byte after each request.
+As a negative control, changing only the expected balance to 732.02 in a temporary
+run produced `ERR_ASSERTION: POST totals` and exit 1. Both runs cleaned up their
+temporary directories. Browser interactions and historical balance repair are outside
+this check.
